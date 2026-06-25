@@ -6,9 +6,9 @@ const cors = require('cors');
 
 const authRoutes = require('./routes/auth');
 const authenticate = require('./middleware/auth');
-
 const conversationRoutes = require('./routes/conversation');
 const messageRoutes = require('./routes/message');
+const db = require('./db');
 
 // DEBUG
 console.log('authRoutes:', authRoutes);
@@ -32,25 +32,22 @@ app.use(express.json());
 // ======================
 // ROUTES
 // ======================
-
-// Auth Routes
 app.use('/api/auth', authRoutes);
-
-// Conversation Routes
 app.use('/api/conversations', conversationRoutes);
-
-// Message Routes
 app.use('/api/messages', messageRoutes);
 
-// Health Check Route
 app.get('/health', (req, res) => {
   res.send('OK');
 });
 
-// Protected Route Example
 app.get('/api/me', authenticate, (req, res) => {
   res.json({ user: req.user });
 });
+
+// ======================
+// ONLINE USERS STORE
+// ======================
+const onlineUsers = new Map();
 
 // ======================
 // SOCKET.IO
@@ -58,17 +55,49 @@ app.get('/api/me', authenticate, (req, res) => {
 io.on('connection', (socket) => {
   console.log('User connected:', socket.id);
 
+  // User comes online
+  socket.on('userOnline', (userId) => {
+    onlineUsers.set(userId, socket.id);
+
+    io.emit('onlineUsers', [...onlineUsers.keys()]);
+  });
+
+  // Join room
   socket.on('joinRoom', (conversationId) => {
     socket.join(conversationId);
   });
 
-  socket.on('sendMessage', (data) => {
-    const { conversationId, message } = data;
+  // Send message + save to DB
+  socket.on('sendMessage', async (data) => {
+    try {
+      const { conversationId, senderId, message } = data;
 
-    io.to(conversationId).emit('receiveMessage', message);
+      const result = await db.query(
+        `INSERT INTO messages (conversation_id, sender_id, message)
+         VALUES ($1, $2, $3)
+         RETURNING *`,
+        [conversationId, senderId, message]
+      );
+
+      const savedMessage = result.rows[0];
+
+      io.to(conversationId).emit('receiveMessage', savedMessage);
+
+    } catch (err) {
+      console.error('Socket message error:', err);
+    }
   });
 
+  // Disconnect user
   socket.on('disconnect', () => {
+    for (const [userId, socketId] of onlineUsers.entries()) {
+      if (socketId === socket.id) {
+        onlineUsers.delete(userId);
+      }
+    }
+
+    io.emit('onlineUsers', [...onlineUsers.keys()]);
+
     console.log('User disconnected:', socket.id);
   });
 });

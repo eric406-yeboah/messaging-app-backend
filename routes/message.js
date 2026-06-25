@@ -25,7 +25,7 @@ router.post('/', async (req, res) => {
 });
 
 /**
- * GET MESSAGES
+ * GET MESSAGES (CHAT HISTORY)
  */
 router.get('/:conversationId', async (req, res) => {
   try {
